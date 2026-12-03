@@ -80,7 +80,7 @@ async function iniciarImportacionInscritos(supabase) {
 
       const { data: previos, error: previosError } = await supabase
         .from("inscripciones_judoshiai")
-        .select("judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado")
+        .select("judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado,datos_fuente")
         .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId);
       if (previosError) throw previosError;
       const mapa = new Map((previos || []).map(p => [p.judoshiai_index, p]));
@@ -108,13 +108,15 @@ async function iniciarImportacionInscritos(supabase) {
         };
         const previo = mapa.get(judoIndex);
         if (previo) {
+          const origenAnterior = previo.datos_fuente && Object.keys(previo.datos_fuente).length
+            ? previo.datos_fuente : previo;
           const cambio = ["apellido","nombre","club","anio_nacimiento","categoria",
             "registro_categoria","peso_kg","id_externo","pais","genero"]
-            .some(k => (previo[k] ?? null) !== (item[k] ?? null));
+            .some(k => (origenAnterior[k] ?? null) !== (item[k] ?? null));
           if (cambio) {
             // Aprobaciones existentes deben revisarse si la ficha cambió.
             const { error } = await supabase.from("inscripciones_judoshiai")
-              .update({ ...item, estado: "pendiente", vinculado_deportista_id: null,
+              .update({ ...item, datos_fuente: item, estado: "pendiente", vinculado_deportista_id: null,
                 sincronizado_en: new Date().toISOString(), revisado_en: null, revisado_por: null })
               .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId)
               .eq("judoshiai_index", judoIndex);
@@ -123,7 +125,7 @@ async function iniciarImportacionInscritos(supabase) {
           }
         } else {
           const { error } = await supabase.from("inscripciones_judoshiai")
-            .insert({ ...item, estado: "pendiente" });
+            .insert({ ...item, datos_fuente: item, estado: "pendiente" });
           if (error) throw error;
           agregados++;
         }

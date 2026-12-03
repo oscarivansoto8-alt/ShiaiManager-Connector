@@ -74,6 +74,12 @@ const supabase = createClient(
   }
 );
 
+// Opt-in: sincroniza los inscritos del .shi a una bandeja privada de revisión.
+// Se ejecuta independientemente de la programación y no toca los combates.
+require("./sincronizar-inscritos-judoshiai")
+  .iniciarImportacionInscritos(supabase)
+  .catch((error) => console.error("Importación inscritos:", error.message));
+
 const ultimosDatosPorTatami = new Map();
 const categoriasPorId = new Map();
 const competidoresPorId = new Map();

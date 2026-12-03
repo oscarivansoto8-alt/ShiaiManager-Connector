@@ -80,14 +80,16 @@ async function iniciarImportacionInscritos(supabase) {
 
       const { data: previos, error: previosError } = await supabase
         .from("inscripciones_judoshiai")
-        .select("judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado,datos_fuente")
+        .select("judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado,datos_fuente,presente_en_archivo")
         .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId);
       if (previosError) throw previosError;
       const mapa = new Map((previos || []).map(p => [p.judoshiai_index, p]));
       let agregados = 0, actualizados = 0;
+      const vistos = new Set();
       for (const row of filas) {
         const judoIndex = Number(row.judoshiai_index);
         if (!Number.isInteger(judoIndex) || judoIndex <= 0) continue;
+        vistos.add(judoIndex);
         const gender = cadena(row.gender).toUpperCase();
         const bruto = Number(row.weight);
         const nacio = Number(row.birthyear);
@@ -113,10 +115,11 @@ async function iniciarImportacionInscritos(supabase) {
           const cambio = ["apellido","nombre","club","anio_nacimiento","categoria",
             "registro_categoria","peso_kg","id_externo","pais","genero"]
             .some(k => (origenAnterior[k] ?? null) !== (item[k] ?? null));
-          if (cambio) {
+          if (cambio || previo.presente_en_archivo === false) {
             // Aprobaciones existentes deben revisarse si la ficha cambió.
             const { error } = await supabase.from("inscripciones_judoshiai")
-              .update({ ...item, datos_fuente: item, estado: "pendiente", vinculado_deportista_id: null,
+              .update({ ...item, datos_fuente: item, presente_en_archivo: true,
+                estado: "pendiente", vinculado_deportista_id: null,
                 sincronizado_en: new Date().toISOString(), revisado_en: null, revisado_por: null })
               .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId)
               .eq("judoshiai_index", judoIndex);
@@ -125,9 +128,22 @@ async function iniciarImportacionInscritos(supabase) {
           }
         } else {
           const { error } = await supabase.from("inscripciones_judoshiai")
-            .insert({ ...item, datos_fuente: item, estado: "pendiente" });
+            .insert({ ...item, datos_fuente: item, presente_en_archivo: true, estado: "pendiente" });
           if (error) throw error;
           agregados++;
+        }
+      }
+      // Si el competidor fue retirado del archivo, se conserva el historial,
+      // pero deja de contarse como participación aprobada.
+      for (const previo of previos || []) {
+        if (!vistos.has(previo.judoshiai_index) && previo.presente_en_archivo !== false) {
+          const { error } = await supabase.from("inscripciones_judoshiai")
+            .update({ presente_en_archivo: false, estado: "pendiente",
+              vinculado_deportista_id: null, revisado_en: null, revisado_por: null })
+            .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId)
+            .eq("judoshiai_index", previo.judoshiai_index);
+          if (error) throw error;
+          actualizados++;
         }
       }
       if (agregados || actualizados) console.log(

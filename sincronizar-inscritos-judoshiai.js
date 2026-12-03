@@ -10,6 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const Database = require("better-sqlite3");
+const { determinarGenero } = require("./inferir-genero-categoria");
 
 const intervaloMs = 30000;
 function normalizar(s) {
@@ -106,7 +107,7 @@ async function iniciarImportacionInscritos(supabase) {
           registro_categoria: cadena(row.regcategory) || null,
           peso_kg: Number.isFinite(bruto) && bruto > 0 ? bruto / 1000 : null,
           pais: cadena(row.country) || null,
-          genero: ["M","F"].includes(gender) ? gender : null,
+          genero: determinarGenero(gender, categoriaSegura(row)),
         };
         const previo = mapa.get(judoIndex);
         if (previo) {

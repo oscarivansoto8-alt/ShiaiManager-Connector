@@ -169,7 +169,9 @@ async function iniciarImportacionInscritos(supabase) {
   }
   console.log("🥋 Importación de inscritos ACTIVADA (solo lista de revisión; archivo .shi en solo lectura).");
   await sincronizar();
-  setInterval(sincronizar, intervaloMs);
+  if (process.env.SINCRONIZAR_INSCRIPCIONES_JUDOSHIAI_UNA_VEZ !== "1") {
+    setInterval(sincronizar, intervaloMs);
+  }
 }
 
 module.exports = { iniciarImportacionInscritos };

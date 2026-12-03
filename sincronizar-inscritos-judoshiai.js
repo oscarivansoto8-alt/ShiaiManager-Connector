@@ -1,0 +1,146 @@
+"use strict";
+
+/**
+ * Importación conservadora de la lista completa desde un archivo .shi (SQLite).
+ * Opt-in explícito. JAMÁS inserta en deportistas ni inscripciones oficiales:
+ * mantiene los registros en inscripciones_judoshiai para revisión del administrador.
+ * No modifica el .shi ni los combates de JudoShiai.
+ */
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const Database = require("better-sqlite3");
+
+const intervaloMs = 30000;
+function normalizar(s) {
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .trim().toLowerCase().replace(/\s+/g, " ");
+}
+function cadena(s) { return String(s == null ? "" : s).trim(); }
+function categoriaSegura(row) { return cadena(row.category) || cadena(row.regcategory); }
+
+async function iniciarImportacionInscritos(supabase) {
+  if (process.env.SINCRONIZAR_INSCRIPCIONES_JUDOSHIAI !== "1") return;
+  const archivo = path.resolve(cadena(process.env.JUDOSHIAI_SHI_PATH));
+  const campeonatoId = Number(process.env.JUDOSHIAI_CAMPEONATO_ID);
+  const torneoEsperado = cadena(process.env.JUDOSHIAI_TORNEO_ESPERADO);
+  if (!fs.existsSync(archivo) || !Number.isSafeInteger(campeonatoId) ||
+      campeonatoId <= 0 || !torneoEsperado) {
+    console.error("⚠️ Importación desactivada: configura ruta .shi, campeonato ID y nombre esperado.");
+    return;
+  }
+
+  const fuenteId = crypto.createHash("sha256").update(archivo.toLowerCase()).digest("hex");
+  let trabajando = false;
+  async function sincronizar() {
+    if (trabajando) return;
+    trabajando = true;
+    try {
+      const { data: torneo, error: errorTorneo } = await supabase
+        .from("campeonatos").select("id,nombre").eq("id", campeonatoId).single();
+      if (errorTorneo || !torneo || normalizar(torneo.nombre) !== normalizar(torneoEsperado)) {
+        throw new Error("El ID de campeonato no coincide con JUDOSHIAI_TORNEO_ESPERADO.");
+      }
+
+      // Solo lectura: si JudoShiai está escribiendo, no bloquear su base.
+      const db = new Database(archivo, { readonly: true, fileMustExist: true, timeout: 1000 });
+      let filas, nombreArchivoTorneo;
+      try {
+        const tablas = db.prepare("select name from sqlite_master where type='table'").all()
+          .map(r => r.name);
+        if (!tablas.includes("competitors") || !tablas.includes("info")) {
+          throw new Error("El archivo no tiene las tablas de JudoShiai esperadas.");
+        }
+        const columnas = new Set(db.prepare("pragma table_info(competitors)").all().map(r => r.name));
+        const esperadas = ["index", "last", "first", "birthyear", "club", "category", "regcategory", "weight"];
+        if (esperadas.some(col => !columnas.has(col))) {
+          throw new Error("La tabla competitors no tiene todas las columnas requeridas.");
+        }
+        const info = db.prepare("select value from info where lower(item) = 'competition' limit 1").get();
+        nombreArchivoTorneo = cadena(info && info.value);
+        if (!nombreArchivoTorneo || normalizar(nombreArchivoTorneo) !== normalizar(torneoEsperado)) {
+          throw new Error(
+            "El torneo abierto en .shi (" + (nombreArchivoTorneo || "sin nombre") +
+            ") NO coincide con " + torneoEsperado + ". No se importó nadie."
+          );
+        }
+        const campos = [
+          '"index" as judoshiai_index', "last", "first", "birthyear",
+          "club", "category", "regcategory", "weight",
+          columnas.has("id") ? "id as id_externo" : "null as id_externo",
+          columnas.has("country") ? "country" : "null as country",
+          columnas.has("gender") ? "gender" :
+            columnas.has("sex") ? "sex as gender" : "null as gender",
+        ];
+        const where = columnas.has("deleted") ? "where coalesce(deleted,0)=0" : "";
+        filas = db.prepare("select " + campos.join(", ") + " from competitors " + where).all();
+      } finally {
+        db.close();
+      }
+
+      const { data: previos, error: previosError } = await supabase
+        .from("inscripciones_judoshiai")
+        .select("judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado")
+        .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId);
+      if (previosError) throw previosError;
+      const mapa = new Map((previos || []).map(p => [p.judoshiai_index, p]));
+      let agregados = 0, actualizados = 0;
+      for (const row of filas) {
+        const judoIndex = Number(row.judoshiai_index);
+        if (!Number.isInteger(judoIndex) || judoIndex <= 0) continue;
+        const gender = cadena(row.gender).toUpperCase();
+        const bruto = Number(row.weight);
+        const nacio = Number(row.birthyear);
+        const item = {
+          campeonato_id: campeonatoId,
+          fuente_id: fuenteId,
+          judoshiai_index: judoIndex,
+          id_externo: cadena(row.id_externo) || null,
+          apellido: cadena(row.last),
+          nombre: cadena(row.first),
+          club: cadena(row.club),
+          anio_nacimiento: Number.isInteger(nacio) && nacio > 1900 ? nacio : null,
+          categoria: categoriaSegura(row),
+          registro_categoria: cadena(row.regcategory) || null,
+          peso_kg: Number.isFinite(bruto) && bruto > 0 ? bruto / 1000 : null,
+          pais: cadena(row.country) || null,
+          genero: ["M","F"].includes(gender) ? gender : null,
+        };
+        const previo = mapa.get(judoIndex);
+        if (previo) {
+          const cambio = ["apellido","nombre","club","anio_nacimiento","categoria",
+            "registro_categoria","peso_kg","id_externo","pais","genero"]
+            .some(k => (previo[k] ?? null) !== (item[k] ?? null));
+          if (cambio) {
+            // Aprobaciones existentes deben revisarse si la ficha cambió.
+            const { error } = await supabase.from("inscripciones_judoshiai")
+              .update({ ...item, estado: "pendiente", vinculado_deportista_id: null,
+                sincronizado_en: new Date().toISOString(), revisado_en: null, revisado_por: null })
+              .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId)
+              .eq("judoshiai_index", judoIndex);
+            if (error) throw error;
+            actualizados++;
+          }
+        } else {
+          const { error } = await supabase.from("inscripciones_judoshiai")
+            .insert({ ...item, estado: "pendiente" });
+          if (error) throw error;
+          agregados++;
+        }
+      }
+      if (agregados || actualizados) console.log(
+        "🥋 JudoShiai importación: " + agregados + " nuevos, " +
+        actualizados + " actualizados. Revisa en administración de " + torneo.nombre + "."
+      );
+    } catch (error) {
+      console.error("⚠️ No se pudo sincronizar inscritos JudoShiai: " + error.message);
+    } finally {
+      trabajando = false;
+    }
+  }
+  console.log("🥋 Importación de inscritos ACTIVADA (solo lista de revisión; archivo .shi en solo lectura).");
+  await sincronizar();
+  setInterval(sincronizar, intervaloMs);
+}
+
+module.exports = { iniciarImportacionInscritos };

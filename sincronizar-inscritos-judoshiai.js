@@ -119,7 +119,7 @@ async function iniciarImportacionInscritos(supabase) {
             // Aprobaciones existentes deben revisarse si la ficha cambió.
             const { error } = await supabase.from("inscripciones_judoshiai")
               .update({ ...item, datos_fuente: item, presente_en_archivo: true,
-                estado: "pendiente", vinculado_deportista_id: null,
+                estado: "pendiente", vinculado_deportista_id: null, persona_principal_id: null,
                 sincronizado_en: new Date().toISOString(), revisado_en: null, revisado_por: null })
               .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId)
               .eq("judoshiai_index", judoIndex);

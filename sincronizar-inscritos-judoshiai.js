@@ -80,7 +80,7 @@ async function iniciarImportacionInscritos(supabase) {
 
       const { data: previos, error: previosError } = await supabase
         .from("inscripciones_judoshiai")
-        .select("judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado,datos_fuente,presente_en_archivo")
+        .select("id,judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado,datos_fuente,presente_en_archivo")
         .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId);
       if (previosError) throw previosError;
       const mapa = new Map((previos || []).map(p => [p.judoshiai_index, p]));
@@ -116,6 +116,12 @@ async function iniciarImportacionInscritos(supabase) {
             "registro_categoria","peso_kg","id_externo","pais","genero"]
             .some(k => (origenAnterior[k] ?? null) !== (item[k] ?? null));
           if (cambio || previo.presente_en_archivo === false) {
+            // Otras categorías que agrupamos a esta ficha requieren nueva revisión.
+            const { error: errorDependientes } = await supabase.from("inscripciones_judoshiai")
+              .update({ persona_principal_id: null, estado: "pendiente",
+                revisado_en: null, revisado_por: null })
+              .eq("campeonato_id", campeonatoId).eq("persona_principal_id", previo.id);
+            if (errorDependientes) throw errorDependientes;
             // Aprobaciones existentes deben revisarse si la ficha cambió.
             const { error } = await supabase.from("inscripciones_judoshiai")
               .update({ ...item, datos_fuente: item, presente_en_archivo: true,
@@ -137,6 +143,11 @@ async function iniciarImportacionInscritos(supabase) {
       // pero deja de contarse como participación aprobada.
       for (const previo of previos || []) {
         if (!vistos.has(previo.judoshiai_index) && previo.presente_en_archivo !== false) {
+          const { error: errorDependientes } = await supabase.from("inscripciones_judoshiai")
+            .update({ persona_principal_id: null, estado: "pendiente",
+              revisado_en: null, revisado_por: null })
+            .eq("campeonato_id", campeonatoId).eq("persona_principal_id", previo.id);
+          if (errorDependientes) throw errorDependientes;
           const { error } = await supabase.from("inscripciones_judoshiai")
             .update({ presente_en_archivo: false, estado: "pendiente",
               vinculado_deportista_id: null, revisado_en: null, revisado_por: null })

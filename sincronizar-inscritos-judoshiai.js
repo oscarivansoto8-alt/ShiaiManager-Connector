@@ -11,6 +11,7 @@ const path = require("path");
 const crypto = require("crypto");
 const Database = require("better-sqlite3");
 const { determinarGenero } = require("./inferir-genero-categoria");
+const { comprobarLote } = require("./validar-lote-importacion");
 
 const intervaloMs = 30000;
 function normalizar(s) {
@@ -41,6 +42,18 @@ async function iniciarImportacionInscritos(supabase) {
         .from("campeonatos").select("id,nombre").eq("id", campeonatoId).single();
       if (errorTorneo || !torneo || normalizar(torneo.nombre) !== normalizar(torneoEsperado)) {
         throw new Error("El ID de campeonato no coincide con JUDOSHIAI_TORNEO_ESPERADO.");
+      }
+
+      // No permitir que la misma ruta/fuente .shi alimente campeonatos diferentes.
+      // Es una consulta de solo lectura, anterior a cualquier escritura.
+      const { data: fuenteAjena, error: errorFuente } = await supabase
+        .from("inscripciones_judoshiai")
+        .select("campeonato_id")
+        .eq("fuente_id", fuenteId).neq("campeonato_id", campeonatoId).limit(1);
+      if (errorFuente) throw errorFuente;
+      if (fuenteAjena && fuenteAjena.length) {
+        throw new Error("Este archivo .shi ya está asociado al campeonato " +
+          fuenteAjena[0].campeonato_id + ". Importación cruzada bloqueada.");
       }
 
       // Solo lectura: si JudoShiai está escribiendo, no bloquear su base.
@@ -84,6 +97,8 @@ async function iniciarImportacionInscritos(supabase) {
         .select("id,judoshiai_index,apellido,nombre,club,anio_nacimiento,categoria,registro_categoria,peso_kg,id_externo,pais,genero,estado,datos_fuente,presente_en_archivo")
         .eq("campeonato_id", campeonatoId).eq("fuente_id", fuenteId);
       if (previosError) throw previosError;
+      // Validar todo el lote ANTES de insertar, modificar o retirar participaciones.
+      comprobarLote({ filas, previos: previos || [] });
       const mapa = new Map((previos || []).map(p => [p.judoshiai_index, p]));
       let agregados = 0, actualizados = 0;
       const vistos = new Set();

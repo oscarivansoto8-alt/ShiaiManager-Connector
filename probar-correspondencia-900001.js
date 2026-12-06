@@ -3,6 +3,7 @@ const fs=require("node:fs"), path=require("node:path"), crypto=require("node:cry
 const Database=require("better-sqlite3");
 const {createClient}=require("@supabase/supabase-js");
 const {validarCorrespondencia}=require("./validar-correspondencia-combates");
+const {evaluar}=require("./evaluar-transferencia-planificada");
 const {diagnosticarSeries}=require("./diagnosticar-series-combates");
 require("dotenv").config({path:path.join(__dirname,".env"),quiet:true});
 async function main(){
@@ -47,6 +48,6 @@ async function main(){
  const protegidos=locales.filter(m=>!["blue_points","white_points","blue_score","white_score","time"].every(k=>m[k]===0)).map(m=>({categoria:m.category,numero:m.number}));
  if(hash()!==antes)throw Error("Archivo cambiado durante auditoría");
  const resumen={};for(const x of r.resultados)resumen[x.estado]=(resumen[x.estado]||0)+1;
- console.log(JSON.stringify({campeonato:900001,sha256:antes,resumen,grupos,series,protegidos,...r},null,2));
+ console.log(JSON.stringify({campeonato:900001,sha256:antes,resumen,grupos,series,protegidos,...r,evaluacion:evaluar({grupos,series,protegidos,resultados:r.resultados})},null,2));
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});

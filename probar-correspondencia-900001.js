@@ -19,7 +19,7 @@ async function main(){
  categorias=db.prepare('SELECT "index",category,deleted FROM categories').all();
  }finally{db.close();}
  const url=process.env.SUPABASE_URL;
- const key=process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SUPABASE_KEY;
+ const key=process.env.SUPABASE_SERVICE_KEY||process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SUPABASE_KEY;
  if(!url||!key||new URL(url).hostname!=="inxrngqqqiwcsjdmolbe.supabase.co")throw Error("Configuración Supabase no validada");
  const sb=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
  async function leer(tabla,campos){
@@ -28,6 +28,8 @@ async function main(){
  if(data.length>=1000)throw Error("Límite de lectura alcanzado");
  return data;
  }
+ const {data:torneo,error:err}=await sb.from("campeonatos").select("id,nombre,inscripciones_abiertas").eq("id",900001).single();
+ if(err||torneo?.nombre!=="PRUEBA AISLADA - Importación JudoShiai 2026-12-03"||torneo.inscripciones_abiertas!==false)throw Error("Identidad del campeonato no validada");
  const web=await leer("combates_planificador","id,categoria_clave,genero,estado,azul_tipo,blanco_tipo,azul_importacion_id,blanco_importacion_id");
  const importados=await leer("inscripciones_judoshiai","id,judoshiai_index,categoria,genero,estado,presente_en_archivo");
  if(web.length!==117||locales.length!==117)throw Error("Cantidad distinta del ensayo esperado");

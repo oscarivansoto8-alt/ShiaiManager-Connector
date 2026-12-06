@@ -3,6 +3,7 @@ const fs=require("node:fs"), path=require("node:path"), crypto=require("node:cry
 const Database=require("better-sqlite3");
 const {createClient}=require("@supabase/supabase-js");
 const {validarCorrespondencia}=require("./validar-correspondencia-combates");
+const {diagnosticarSeries}=require("./diagnosticar-series-combates");
 require("dotenv").config({path:path.join(__dirname,".env"),quiet:true});
 async function main(){
  const archivo=path.join(__dirname,"pruebas","ensayo-importacion-aislado-900001.shi");
@@ -30,12 +31,22 @@ async function main(){
  }
  const {data:torneo,error:err}=await sb.from("campeonatos").select("id,nombre,inscripciones_abiertas").eq("id",900001).single();
  if(err||torneo?.nombre!=="PRUEBA AISLADA - Importación JudoShiai 2026-12-03"||torneo.inscripciones_abiertas!==false)throw Error("Identidad del campeonato no validada");
- const web=await leer("combates_planificador","id,categoria_clave,genero,estado,azul_tipo,blanco_tipo,azul_importacion_id,blanco_importacion_id");
+ const web=await leer("combates_planificador","id,categoria_clave,genero,estado,azul_tipo,blanco_tipo,azul_importacion_id,blanco_importacion_id,orden_combate,ronda_nombre,ronda_numero,combate_numero,azul_referencia_combate,blanco_referencia_combate,azul_nombre,blanco_nombre");
  const importados=await leer("inscripciones_judoshiai","id,judoshiai_index,categoria,genero,estado,presente_en_archivo");
  if(web.length!==117||locales.length!==117)throw Error("Cantidad distinta del ensayo esperado");
  const r=validarCorrespondencia(web,locales,categorias,importados);
+ const series=diagnosticarSeries(web,locales,importados,categorias);
+ const grupos={};
+ for(const c of web){
+ const g=grupos[c.categoria_clave]??={total:0,estados:{},dependencias:[]};
+ g.total++;
+ const estado=r.resultados.find(x=>x.id===c.id).estado;
+ g.estados[estado]=(g.estados[estado]||0)+1;
+ if(estado==="pendiente_validacion")g.dependencias.push({id:c.id,numero:c.combate_numero,orden:c.orden_combate,ronda:c.ronda_nombre,azul:c.azul_referencia_combate,blanco:c.blanco_referencia_combate});
+ }
+ const protegidos=locales.filter(m=>!["blue_points","white_points","blue_score","white_score","time"].every(k=>m[k]===0)).map(m=>({categoria:m.category,numero:m.number}));
  if(hash()!==antes)throw Error("Archivo cambiado durante auditoría");
  const resumen={};for(const x of r.resultados)resumen[x.estado]=(resumen[x.estado]||0)+1;
- console.log(JSON.stringify({campeonato:900001,sha256:antes,resumen,...r},null,2));
+ console.log(JSON.stringify({campeonato:900001,sha256:antes,resumen,grupos,series,protegidos,...r},null,2));
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
